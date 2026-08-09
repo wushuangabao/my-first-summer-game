@@ -10,6 +10,7 @@ Thumbs.db
 .specstory/
 .agents/
 .codex/
+.superpowers/
 
 # Local backups
 *.bak

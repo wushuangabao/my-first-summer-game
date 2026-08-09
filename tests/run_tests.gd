@@ -7,6 +7,7 @@ const SUITE_PATHS: Array[String] = [
     "res://tests/test_generation.gd",
     "res://tests/test_style_palette.gd",
     "res://tests/test_river_network.gd",
+    "res://tests/test_river_channel_mesh_builder.gd",
     "res://tests/test_tile_view.gd",
     "res://tests/test_dynamic_actors.gd",
     "res://tests/test_controls.gd",

@@ -208,6 +208,7 @@ func _ensure_separator() -> bool:
 
     separator.custom_minimum_size = Vector2(10.0, 36.0)
     separator.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    separator.add_theme_color_override("separator", StylePaletteScript.HUD_SEPARATOR)
     return true
 
 
@@ -242,6 +243,7 @@ func _ensure_seed_controls() -> bool:
     _seed_input.max_length = 20
     _seed_input.alignment = HORIZONTAL_ALIGNMENT_CENTER
     _seed_input.tooltip_text = "输入一个整数以复现同一张地图"
+    _style_seed_input(_seed_input)
     if not _seed_input.text_submitted.is_connected(_on_seed_submitted):
         _seed_input.text_submitted.connect(_on_seed_submitted)
 
@@ -297,24 +299,70 @@ func _apply_brush_selection() -> void:
 
 
 func _style_brush_button(button: Button, color: Color) -> void:
-    button.add_theme_color_override("font_color", StylePaletteScript.HUD_BUTTON_TEXT)
-    button.add_theme_color_override("font_hover_color", StylePaletteScript.HUD_TEXT_HOVER)
-    button.add_theme_color_override("font_pressed_color", StylePaletteScript.HUD_TEXT_HOVER)
-    button.add_theme_stylebox_override("normal", _make_button_style(color.darkened(0.24), 0))
-    button.add_theme_stylebox_override("hover", _make_button_style(color.darkened(0.10), 1))
+    _style_button_text(button)
+    button.add_theme_stylebox_override(
+        "normal",
+        _make_button_style(StylePaletteScript.ui_tone(color, 0.90), 0)
+    )
+    button.add_theme_stylebox_override(
+        "hover",
+        _make_button_style(StylePaletteScript.ui_tone(color, 0.96), 1)
+    )
     button.add_theme_stylebox_override("pressed", _make_button_style(color, 2))
+    button.add_theme_stylebox_override(
+        "hover_pressed",
+        _make_button_style(StylePaletteScript.ui_tone(color, 1.04), 2)
+    )
     button.add_theme_stylebox_override("focus", _make_focus_style())
 
 
 func _style_action_button(button: Button) -> void:
     var color: Color = StylePaletteScript.HUD_ACTION
-    button.add_theme_color_override("font_color", StylePaletteScript.HUD_ACTION_TEXT)
+    _style_button_text(button)
+    button.add_theme_stylebox_override(
+        "normal",
+        _make_button_style(StylePaletteScript.ui_tone(color, 0.90), 0)
+    )
+    button.add_theme_stylebox_override(
+        "hover",
+        _make_button_style(StylePaletteScript.ui_tone(color, 0.96), 1)
+    )
+    button.add_theme_stylebox_override("pressed", _make_button_style(color, 1))
+    button.add_theme_stylebox_override(
+        "hover_pressed",
+        _make_button_style(StylePaletteScript.ui_tone(color, 1.04), 1)
+    )
+    button.add_theme_stylebox_override("focus", _make_focus_style())
+
+
+func _style_seed_input(input: LineEdit) -> void:
+    input.add_theme_color_override("font_color", StylePaletteScript.HUD_ACTION_TEXT)
+    input.add_theme_color_override("font_selected_color", StylePaletteScript.INK)
+    input.add_theme_color_override("font_uneditable_color", StylePaletteScript.HUD_DISABLED_TEXT)
+    input.add_theme_color_override("font_placeholder_color", StylePaletteScript.HUD_DISABLED_TEXT)
+    input.add_theme_color_override("caret_color", StylePaletteScript.HUD_INPUT_CARET)
+    input.add_theme_color_override("selection_color", StylePaletteScript.HUD_INPUT_SELECTION)
+    input.add_theme_stylebox_override(
+        "normal",
+        _make_input_style(StylePaletteScript.HUD_INPUT_BORDER, 1)
+    )
+    input.add_theme_stylebox_override(
+        "focus",
+        _make_input_style(StylePaletteScript.HUD_INPUT_FOCUS_BORDER, 2)
+    )
+    input.add_theme_stylebox_override(
+        "read_only",
+        _make_input_style(StylePaletteScript.HUD_INPUT_BORDER, 1)
+    )
+
+
+static func _style_button_text(button: Button) -> void:
+    button.add_theme_color_override("font_color", StylePaletteScript.HUD_BUTTON_TEXT)
     button.add_theme_color_override("font_hover_color", StylePaletteScript.HUD_TEXT_HOVER)
     button.add_theme_color_override("font_pressed_color", StylePaletteScript.HUD_TEXT_HOVER)
-    button.add_theme_stylebox_override("normal", _make_button_style(color.darkened(0.18), 0))
-    button.add_theme_stylebox_override("hover", _make_button_style(color, 1))
-    button.add_theme_stylebox_override("pressed", _make_button_style(color.lightened(0.08), 1))
-    button.add_theme_stylebox_override("focus", _make_focus_style())
+    button.add_theme_color_override("font_hover_pressed_color", StylePaletteScript.HUD_TEXT_HOVER)
+    button.add_theme_color_override("font_focus_color", StylePaletteScript.HUD_TEXT_HOVER)
+    button.add_theme_color_override("font_disabled_color", StylePaletteScript.HUD_DISABLED_TEXT)
 
 
 static func _make_panel_style() -> StyleBoxFlat:
@@ -341,9 +389,22 @@ static func _make_button_style(color: Color, border_width: int) -> StyleBoxFlat:
     return style
 
 
+static func _make_input_style(border_color: Color, border_width: int) -> StyleBoxFlat:
+    var style := StyleBoxFlat.new()
+    style.bg_color = StylePaletteScript.HUD_INPUT_BG
+    style.border_color = border_color
+    style.set_border_width_all(border_width)
+    style.set_corner_radius_all(7)
+    style.content_margin_left = 10.0
+    style.content_margin_right = 10.0
+    style.content_margin_top = 6.0
+    style.content_margin_bottom = 6.0
+    return style
+
+
 static func _make_focus_style() -> StyleBoxFlat:
     var style := StyleBoxFlat.new()
-    style.bg_color = Color.TRANSPARENT
+    style.bg_color = StylePaletteScript.HUD_FOCUS_BG
     style.border_color = StylePaletteScript.HUD_FOCUS_BORDER
     style.set_border_width_all(2)
     style.set_corner_radius_all(8)

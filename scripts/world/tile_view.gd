@@ -4,12 +4,13 @@ extends StaticBody3D
 const HexGridModelScript = preload("res://scripts/world/hex_grid_model.gd")
 const StylePaletteScript = preload("res://scripts/world/style_palette.gd")
 const MeshFactory = preload("res://scripts/world/procedural_mesh_factory.gd")
+const RiverChannelMeshBuilderScript = preload("res://scripts/world/river_channel_mesh_builder.gd")
 const HIGHLIGHT_SHADER = preload("res://shaders/tile_highlight.gdshader")
 
 var coord: Vector2i = Vector2i.ZERO
 var tile_type: int = 0
 
-var _surface_material: StandardMaterial3D
+var _surface_material: ShaderMaterial
 var _water_material: ShaderMaterial
 var _river_arm_nodes: Array[MeshInstance3D] = []
 var _peak_local: Vector3 = Vector3.ZERO
@@ -32,6 +33,10 @@ func _ready() -> void:
         var highlight_material := ShaderMaterial.new()
         highlight_material.shader = HIGHLIGHT_SHADER
         highlight_material.set_shader_parameter("highlight_color", StylePaletteScript.HIGHLIGHT)
+        highlight_material.set_shader_parameter(
+            "hex_radius",
+            HexGridModelScript.HEX_SIZE * 1.03
+        )
         highlight.material_override = highlight_material
     highlight.position.y = 0.016
     _update_highlight()
@@ -63,13 +68,25 @@ func refresh(next_type: int, river_mask: int, map_seed: int) -> void:
     _river_arm_nodes.clear()
     _water_material = null
     _peak_local = Vector3.ZERO
-    _surface_material = StylePaletteScript.make_tile_material(tile_type, map_seed, coord)
+    if tile_type == HexGridModelScript.TileType.RIVER:
+        _surface_material = StylePaletteScript.make_tile_material(
+            HexGridModelScript.TileType.GRASS,
+            map_seed,
+            coord
+        )
+        _add_river(river_mask)
+        peak_marker.position = Vector3.ZERO
+        return
+
+    _surface_material = StylePaletteScript.make_tile_material(
+        tile_type,
+        map_seed,
+        coord
+    )
     _add_base()
     match tile_type:
         HexGridModelScript.TileType.MOUNTAIN:
             _add_mountain(map_seed)
-        HexGridModelScript.TileType.RIVER:
-            _add_river(river_mask)
         HexGridModelScript.TileType.FOREST:
             _add_forest(map_seed)
         HexGridModelScript.TileType.VILLAGE:
@@ -81,7 +98,7 @@ func get_peak_anchor_map() -> Variant:
         return null
     return position + peak_marker.position
 
-func get_surface_material() -> StandardMaterial3D:
+func get_surface_material() -> ShaderMaterial:
     return _surface_material
 
 func get_water_material() -> ShaderMaterial:
@@ -105,14 +122,11 @@ func is_selected() -> bool:
     return _selected
 
 func _update_highlight() -> void:
-    highlight.visible = _hovered or _selected
+    highlight.visible = _hovered
     var highlight_material := highlight.material_override as ShaderMaterial
     if highlight_material == null:
         return
-    var color: Color = StylePaletteScript.HIGHLIGHT
-    if _selected:
-        color = StylePaletteScript.SELECTED_HIGHLIGHT
-    highlight_material.set_shader_parameter("highlight_color", color)
+    highlight_material.set_shader_parameter("highlight_color", StylePaletteScript.HIGHLIGHT)
 
 func _add_base() -> void:
     var base := MeshInstance3D.new()
@@ -129,28 +143,21 @@ func _add_mountain(map_seed: int) -> void:
     var variant: int = StylePaletteScript.visual_variant(map_seed, coord)
     var heights: Array[float] = [1.65, 1.85, 2.05]
     var total_height: float = heights[variant]
-    var lower_height := total_height * 0.67
-    var upper_height := total_height * 0.52
     var offset := Vector3(0.10 - variant * 0.04, 0.0, -0.08 + variant * 0.05)
 
-    var lower := MeshInstance3D.new()
-    lower.name = "LowerPeak"
-    lower.mesh = MeshFactory.tapered_rock(0.72, lower_height)
-    lower.position = Vector3(0.0, lower_height * 0.5, 0.0)
-    lower.material_override = StylePaletteScript.make_flat_material(
-        StylePaletteScript.apply_tile_tint(StylePaletteScript.MOUNTAIN, map_seed, coord)
+    var mountain_body := MeshInstance3D.new()
+    mountain_body.name = "MountainBody"
+    mountain_body.mesh = MeshFactory.mountain_body(
+        total_height,
+        Vector2(offset.x, offset.z)
     )
-    content.add_child(lower)
-
-    var upper := MeshInstance3D.new()
-    upper.name = "UpperPeak"
-    upper.mesh = MeshFactory.tapered_rock(0.43, upper_height)
-    upper.position = offset + Vector3.UP * (lower_height * 0.62 + upper_height * 0.5)
-    upper.material_override = StylePaletteScript.make_flat_material(
-        StylePaletteScript.apply_tile_tint(StylePaletteScript.MOUNTAIN_LIGHT, map_seed, coord)
+    mountain_body.material_override = StylePaletteScript.make_mountain_material(
+        map_seed,
+        coord,
+        total_height
     )
-    content.add_child(upper)
-    _peak_local = upper.position + Vector3.UP * (upper_height * 0.5)
+    content.add_child(mountain_body)
+    _peak_local = Vector3(offset.x, total_height, offset.z)
 
 func _add_forest(map_seed: int) -> void:
     var variant: int = StylePaletteScript.visual_variant(map_seed, coord)
@@ -231,10 +238,33 @@ func _add_house(at: Vector3, yaw: float, map_seed: int) -> void:
 func _add_river(river_mask: int) -> void:
     _water_material = StylePaletteScript.make_water_material()
 
+    var riverbed := MeshInstance3D.new()
+    riverbed.name = "Riverbed"
+    riverbed.mesh = RiverChannelMeshBuilderScript.build_riverbed_mesh(
+        river_mask,
+        HexGridModelScript.HEX_SIZE * 0.98
+    )
+    riverbed.material_override = StylePaletteScript.make_flat_material(
+        StylePaletteScript.WATER_DEEP
+    )
+    content.add_child(riverbed)
+
+    var river_banks := MeshInstance3D.new()
+    river_banks.name = "RiverBanks"
+    river_banks.mesh = RiverChannelMeshBuilderScript.build_bank_mesh(
+        river_mask,
+        HexGridModelScript.HEX_SIZE * 0.98
+    )
+    river_banks.material_override = _surface_material
+    content.add_child(river_banks)
+
     var center_water := MeshInstance3D.new()
     center_water.name = "WaterCenter"
-    center_water.mesh = MeshFactory.hex_prism(0.50, 0.035)
-    center_water.position.y = 0.018
+    center_water.mesh = MeshFactory.hex_prism(
+        0.50,
+        RiverChannelMeshBuilderScript.WATER_HEIGHT
+    )
+    center_water.position.y = RiverChannelMeshBuilderScript.WATER_CENTER_Y
     center_water.material_override = _water_material
     content.add_child(center_water)
 
@@ -248,8 +278,15 @@ func _add_river(river_mask: int) -> void:
         ).normalized()
         var arm := MeshInstance3D.new()
         arm.name = "WaterArm%d" % index
-        arm.mesh = MeshFactory.box(Vector3(0.56, 0.035, arm_length))
-        arm.position = direction * (arm_length * 0.5) + Vector3.UP * 0.018
+        arm.mesh = MeshFactory.box(Vector3(
+            0.56,
+            RiverChannelMeshBuilderScript.WATER_HEIGHT,
+            arm_length
+        ))
+        arm.position = (
+            direction * (arm_length * 0.5)
+            + Vector3.UP * RiverChannelMeshBuilderScript.WATER_CENTER_Y
+        )
         arm.rotation.y = atan2(direction.x, direction.z)
         arm.material_override = _water_material
         content.add_child(arm)

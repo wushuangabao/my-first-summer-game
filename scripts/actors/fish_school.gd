@@ -3,13 +3,14 @@ extends Node3D
 
 const StylePaletteScript = preload("res://scripts/world/style_palette.gd")
 const HexGridModelScript = preload("res://scripts/world/hex_grid_model.gd")
+const RiverChannelMeshBuilderScript = preload("res://scripts/world/river_channel_mesh_builder.gd")
 
 ## A small procedural school that moves entirely in its parent's map-local space.
 ## Expected network API: closest_node(), neighbors(), position_for(), edge_length().
 
 const FADE_DURATION: float = 0.3
 const SPEED: float = 0.85
-const SWIM_HEIGHT: float = 0.32
+const SWIM_HEIGHT: float = RiverChannelMeshBuilderScript.FISH_SWIM_HEIGHT
 const SIDE_SWAY: float = 0.08
 const POND_RADIUS: float = 0.24
 const POND_ANGULAR_SPEED: float = 1.6

@@ -3,8 +3,8 @@ extends Node3D
 
 const StylePaletteScript = preload("res://scripts/world/style_palette.gd")
 
-## A procedural cloud orbiting mountain peak positions in map-local space.
-## Only value anchors are retained; no TileView or scene-node references are held.
+## A two-layer ink-wash particle cloud orbiting mountain peak positions in
+## map-local space. Only value anchors are retained; scene nodes are never held.
 
 const FADE_DURATION: float = 0.3
 const ORBIT_SPEED: float = 0.42
@@ -12,19 +12,12 @@ const ORBIT_RADIUS_X: float = 1.15
 const ORBIT_RADIUS_Z: float = 0.72
 const HEIGHT_OFFSET: float = 0.38
 const HEIGHT_BOB: float = 0.08
-const CLOUD_COLOR: Color = StylePaletteScript.CLOUD
-const BLOB_OFFSETS: Array[Vector3] = [
-	Vector3(-0.38, 0.00, 0.00),
-	Vector3(-0.08, 0.12, 0.03),
-	Vector3(0.24, 0.04, -0.02),
-	Vector3(0.50, -0.03, 0.04),
-]
-const BLOB_SCALES: Array[Vector3] = [
-	Vector3(0.66, 0.38, 0.42),
-	Vector3(0.82, 0.52, 0.55),
-	Vector3(0.74, 0.43, 0.48),
-	Vector3(0.52, 0.31, 0.37),
-]
+
+const BRUSH_SIZE: int = 64
+const BODY_PARTICLE_AMOUNT: int = 18
+const SHADOW_PARTICLE_AMOUNT: int = 10
+const BODY_COLOR: Color = StylePaletteScript.CLOUD
+const SHADOW_COLOR: Color = StylePaletteScript.MIST
 
 var _anchors: Array[Vector3] = []
 var _anchor: Vector3 = Vector3.ZERO
@@ -34,8 +27,12 @@ var _opacity: float = 0.0
 var _fade_target: float = 0.0
 
 var _visuals: Node3D = null
+var _shadow_particles: GPUParticles3D = null
+var _body_particles: GPUParticles3D = null
+var _particle_layers: Array[GPUParticles3D] = []
 var _materials: Array[StandardMaterial3D] = []
 var _material_base_colors: Array[Color] = []
+var _brush_texture: ImageTexture = null
 
 
 func _ready() -> void:
@@ -59,17 +56,21 @@ func rebind(anchors: Array[Vector3]) -> void:
 		return position.distance_squared_to(a) < position.distance_squared_to(b)
 	)
 	_anchor = _anchors[0]
+	var was_active: bool = _active
 	_active = true
 	visible = true
 	_fade_target = 1.0
+	_set_emitters_emitting(true, not was_active)
 	set_process(true)
 
 
 func clear() -> void:
-	## Stops orbiting and fades out in FADE_DURATION seconds.
+	## Stops emission immediately and fades surviving particles in FADE_DURATION.
+	_ensure_visuals()
 	_anchors.clear()
 	_active = false
 	_fade_target = 0.0
+	_set_emitters_emitting(false, false)
 	if is_zero_approx(_opacity):
 		visible = false
 		set_process(false)
@@ -124,62 +125,160 @@ func _update_fade(delta: float) -> void:
 
 
 func _ensure_visuals() -> void:
-	if is_instance_valid(_visuals):
+	if not is_instance_valid(_visuals):
+		_visuals = get_node_or_null("Visuals") as Node3D
+		if _visuals == null:
+			_visuals = Node3D.new()
+			_visuals.name = &"Visuals"
+			add_child(_visuals)
+
+	if is_instance_valid(_shadow_particles) and is_instance_valid(_body_particles):
 		return
-	_visuals = get_node_or_null("Visuals") as Node3D
-	if _visuals == null:
-		_visuals = Node3D.new()
-		_visuals.name = &"Visuals"
-		add_child(_visuals)
 
-	if _visuals.get_child_count() == 0:
-		_build_procedural_cloud()
-	else:
-		_capture_existing_materials(_visuals)
+	# Remove the former sphere-blob implementation, or a partially-built layer,
+	# before constructing the fixed pair of emitters.
+	for child: Node in _visuals.get_children():
+		_visuals.remove_child(child)
+		child.free()
+
+	_particle_layers.clear()
+	_materials.clear()
+	_material_base_colors.clear()
+	_brush_texture = _create_ink_brush_texture()
+
+	_shadow_particles = _create_particle_layer(
+		&"ShadowParticles",
+		SHADOW_PARTICLE_AMOUNT,
+		SHADOW_COLOR,
+		0.58,
+		Vector3(0.04, -0.10, 0.03),
+		Vector3(0.58, 0.12, 0.25),
+		Vector2(0.50, 0.28),
+		0.62,
+		1.18,
+		5.4
+	)
+	_body_particles = _create_particle_layer(
+		&"BodyParticles",
+		BODY_PARTICLE_AMOUNT,
+		BODY_COLOR,
+		0.88,
+		Vector3(0.0, 0.04, 0.0),
+		Vector3(0.64, 0.16, 0.28),
+		Vector2(0.46, 0.31),
+		0.54,
+		1.10,
+		4.8
+	)
+	_visuals.add_child(_shadow_particles)
+	_visuals.add_child(_body_particles)
+	_particle_layers.append(_shadow_particles)
+	_particle_layers.append(_body_particles)
 
 
-func _build_procedural_cloud() -> void:
-	var blob_mesh: SphereMesh = SphereMesh.new()
-	blob_mesh.radius = 0.5
-	blob_mesh.height = 1.0
-	blob_mesh.radial_segments = 8
-	blob_mesh.rings = 4
+func _create_particle_layer(
+	layer_name: StringName,
+	amount: int,
+	pigment: Color,
+	base_alpha: float,
+	local_offset: Vector3,
+	emission_extents: Vector3,
+	quad_size: Vector2,
+	minimum_scale: float,
+	maximum_scale: float,
+	lifetime: float
+) -> GPUParticles3D:
+	var particle_material := ParticleProcessMaterial.new()
+	particle_material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	particle_material.emission_box_extents = emission_extents
+	particle_material.direction = Vector3.RIGHT
+	particle_material.spread = 180.0
+	particle_material.gravity = Vector3.ZERO
+	particle_material.initial_velocity_min = 0.008
+	particle_material.initial_velocity_max = 0.025
+	particle_material.scale_min = minimum_scale
+	particle_material.scale_max = maximum_scale
+	particle_material.color = Color.WHITE
 
-	var cloud_material: StandardMaterial3D = StandardMaterial3D.new()
-	cloud_material.albedo_color = Color(CLOUD_COLOR, 0.86)
-	cloud_material.metallic = 0.0
-	cloud_material.roughness = 1.0
-	cloud_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_register_material(cloud_material)
+	var draw_material := StandardMaterial3D.new()
+	draw_material.albedo_color = Color(pigment, base_alpha)
+	draw_material.albedo_texture = _brush_texture
+	draw_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	draw_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	draw_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	draw_material.vertex_color_use_as_albedo = true
+	draw_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	draw_material.metallic = 0.0
+	draw_material.roughness = 1.0
+	draw_material.emission_enabled = false
+	_register_material(draw_material)
 
-	for index: int in BLOB_OFFSETS.size():
-		var blob: MeshInstance3D = MeshInstance3D.new()
-		blob.name = "Blob%02d" % (index + 1)
-		blob.mesh = blob_mesh
-		blob.material_override = cloud_material
-		blob.position = BLOB_OFFSETS[index]
-		blob.scale = BLOB_SCALES[index]
-		blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_visuals.add_child(blob)
+	var quad := QuadMesh.new()
+	quad.size = quad_size
+	quad.material = draw_material
+
+	var particles := GPUParticles3D.new()
+	particles.name = layer_name
+	particles.position = local_offset
+	particles.amount = amount
+	particles.lifetime = lifetime
+	particles.preprocess = lifetime
+	particles.randomness = 0.72
+	particles.one_shot = false
+	particles.local_coords = true
+	particles.trail_enabled = false
+	particles.visibility_aabb = AABB(Vector3(-1.8, -0.8, -1.2), Vector3(3.6, 1.6, 2.4))
+	particles.draw_passes = 1
+	particles.draw_pass_1 = quad
+	particles.process_material = particle_material
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	particles.emitting = false
+	return particles
+
+
+func _create_ink_brush_texture() -> ImageTexture:
+	var image := Image.create(BRUSH_SIZE, BRUSH_SIZE, false, Image.FORMAT_RGBA8)
+	for y: int in BRUSH_SIZE:
+		for x: int in BRUSH_SIZE:
+			var point := Vector2(
+				(float(x) + 0.5) / float(BRUSH_SIZE) * 2.0 - 1.0,
+				(float(y) + 0.5) / float(BRUSH_SIZE) * 2.0 - 1.0
+			)
+			var radius: float = point.length()
+			var angle: float = atan2(point.y, point.x)
+			var outline_wobble: float = (
+				sin(angle * 3.0 + 0.7) * 0.075
+				+ sin(angle * 7.0 - 1.1) * 0.045
+				+ sin(angle * 11.0 + 2.4) * 0.025
+			)
+			var boundary: float = 0.78 + outline_wobble
+			var soft_body: float = 1.0 - smoothstep(boundary - 0.24, boundary, radius)
+			var wash: float = 0.88 + 0.08 * sin(point.x * 4.8 + point.y * 2.1)
+			wash += 0.05 * sin(point.x * 9.2 - point.y * 5.7 + 1.3)
+			var grain: float = _brush_hash(x, y)
+			var granular_alpha: float = lerpf(0.82, 1.0, grain)
+			if radius > 0.36 and grain < 0.065:
+				granular_alpha *= 0.28
+			var alpha: float = clampf(soft_body * wash * granular_alpha, 0.0, 1.0)
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+	return ImageTexture.create_from_image(image)
+
+
+func _brush_hash(x: int, y: int) -> float:
+	var value: float = sin(float(x) * 12.9898 + float(y) * 78.233 + 37.719) * 43758.5453
+	return fposmod(value, 1.0)
+
+
+func _set_emitters_emitting(should_emit: bool, restart_particles: bool) -> void:
+	for particles: GPUParticles3D in _particle_layers:
+		particles.emitting = should_emit
+		if should_emit and restart_particles:
+			particles.restart()
 
 
 func _register_material(material: StandardMaterial3D) -> void:
-	if material in _materials:
-		return
 	_materials.append(material)
 	_material_base_colors.append(material.albedo_color)
-
-
-func _capture_existing_materials(node: Node) -> void:
-	for child: Node in node.get_children():
-		if child is MeshInstance3D:
-			var mesh_instance: MeshInstance3D = child
-			if mesh_instance.material_override is StandardMaterial3D:
-				var local_material: StandardMaterial3D = mesh_instance.material_override.duplicate()
-				local_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				mesh_instance.material_override = local_material
-				_register_material(local_material)
-		_capture_existing_materials(child)
 
 
 func _apply_opacity() -> void:
