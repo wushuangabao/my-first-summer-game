@@ -1,0 +1,42 @@
+[gd_scene format=3 uid="uid://csbn63nu3o50t"]
+
+[ext_resource type="Script" path="res://scripts/world/demo_world.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/camera/orbit_camera_rig.gd" id="2_camera"]
+[ext_resource type="PackedScene" path="res://scenes/actors/fish_school.tscn" id="3_fish"]
+[ext_resource type="PackedScene" path="res://scenes/actors/cloud_orbit.tscn" id="4_cloud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/demo_hud.tscn" id="5_hud"]
+
+[sub_resource type="Environment" id="Environment_main"]
+
+[node name="Main" type="Node3D" unique_id=1177595702]
+
+[node name="DemoWorld" type="Node3D" parent="." unique_id=825795166]
+script = ExtResource("1_world")
+
+[node name="HexMap" type="Node3D" parent="DemoWorld" unique_id=132653276]
+
+[node name="Tiles" type="Node3D" parent="DemoWorld/HexMap" unique_id=449407320]
+
+[node name="DynamicActors" type="Node3D" parent="DemoWorld/HexMap" unique_id=836483706]
+
+[node name="FishRoot" parent="DemoWorld/HexMap/DynamicActors" unique_id=2115418766 instance=ExtResource("3_fish")]
+
+[node name="CloudRoot" parent="DemoWorld/HexMap/DynamicActors" unique_id=81943923 instance=ExtResource("4_cloud")]
+
+[node name="OrbitCameraRig" type="Node3D" parent="." unique_id=440174656]
+script = ExtResource("2_camera")
+
+[node name="Camera3D" type="Camera3D" parent="OrbitCameraRig" unique_id=59847984]
+current = true
+fov = 52.0
+near = 0.1
+far = 220.0
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1617481265]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1718869749]
+environment = SubResource("Environment_main")
+
+[node name="UI" type="CanvasLayer" parent="." unique_id=886507858]
+
+[node name="DemoHud" parent="UI" unique_id=1685857139 instance=ExtResource("5_hud")]

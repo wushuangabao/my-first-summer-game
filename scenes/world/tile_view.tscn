@@ -1,0 +1,14 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/tile_view.gd" id="1_tile"]
+
+[node name="TileView" type="StaticBody3D"]
+script = ExtResource("1_tile")
+
+[node name="Content" type="Node3D" parent="."]
+
+[node name="PeakMarker" type="Marker3D" parent="."]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+
+[node name="Highlight" type="MeshInstance3D" parent="."]
